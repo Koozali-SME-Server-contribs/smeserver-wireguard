@@ -1,4 +1,4 @@
-%define release 31
+%define release 32
 %define version 1.0
 %define debug_package %{nil}
 
@@ -57,6 +57,12 @@ cat %{name}-%{version}-filelist
 
 
 %changelog
+* Tue Dec 22 2026 Jean-Philippe Pialasse <jpp@koozali.org> 1.0-32.sme
+- Add optional preshared key per client, with auto-generation, server template and QR configuration support [SME: 13884]
+- Add optional public endpoint (IP or domain) replacing external interface address in client configurations [SME: 11767]
+- Add custom DNS server globally or per client, with push policy for AllowedIPs = 0.0.0.0/0 only or at all times [SME: 11728]
+  assisted by vibe mistral
+
 * Mon Jul 20 2026 Brian Read <brianr@koozali.org> 1.0-31.sme
 - Add UTF8 where needed in DB open calls [SME: 13666]
 - Remove extra text from mojo template formatter in MOD panel [SME: 13668]

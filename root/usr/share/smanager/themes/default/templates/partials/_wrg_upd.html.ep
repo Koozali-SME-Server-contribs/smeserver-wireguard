@@ -60,6 +60,39 @@
 	%= select_field 'Status' => [[ (l 'DISABLED') => 'disabled'], [ (l 'ENABLED') => 'enabled']], class => 'input'
 	<br></span></p>
 
+	<p>
+	%=l 'wrg_DESC_ENDPOINT_CUSTOM'
+	</p>
+
+	<p><span class=label>
+	%=l 'wrg_LABEL_ENDPOINT_CUSTOM'
+	</span><span class=data>
+	% param 'Endpoint' => $wrg_datas->{endpoint} unless param 'Endpoint';
+	%=text_field 'Endpoint' => size => '45', class => 'input'
+	<br></span></p>
+
+	<p>
+	%=l 'wrg_DESC_DNS_SERVER'
+	</p>
+
+	<p><span class=label>
+	%=l 'wrg_LABEL_DNS_SERVER'
+	</span><span class=data>
+	% param 'DNS' => $wrg_datas->{dns} unless param 'DNS';
+	%=text_field 'DNS' => size => '45', class => 'input'
+	<br></span></p>
+
+	<p>
+	%=l 'wrg_DESC_DNS_MODE'
+	</p>
+
+	<p><span class=label>
+	%=l 'wrg_LABEL_DNS_MODE'
+	</span><span class=data>
+	% param 'DNSMode' => $wrg_datas->{dnsmode} unless param 'DNSMode';
+	%= select_field 'DNSMode' => [[ (l 'wrg_DNS_MODE_ALLOWEDIPS') => 'allowedips'], [ (l 'wrg_DNS_MODE_ALWAYS') => 'always']], class => 'input'
+	<br></span></p>
+
 	<div class='center'>
 	%= submit_button l('MODIFY'), name => 'modify', class => 'action'
 	</div>

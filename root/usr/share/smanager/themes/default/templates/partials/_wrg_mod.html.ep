@@ -82,6 +82,19 @@
         %= text_field 'Allowedips' => size => '45', class => 'input'
         <br></span></p>
 
+    %= include 'partials/_wrg_psk'
+
+    <p>
+      %= l 'wrg_DESC_DNS_CLIENT'
+    </p>
+
+    <p><span class=label>
+        %= l 'wrg_LABEL_DNS_CLIENT'
+      </span><span class=data>
+        % param 'DNS' => $wrg_datas->{dns} unless param 'DNS';
+        %= text_field 'DNS' => size => '45', class => 'input'
+        <br></span></p>
+
     <div class='center'>
       %= submit_button l('MODIFY'), name => 'modify', class => 'action'
     </div>

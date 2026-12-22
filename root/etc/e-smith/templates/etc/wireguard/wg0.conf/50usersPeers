@@ -16,16 +16,19 @@ for my $user ( @users ) {
      my $ip = $cnx->key; 
      my $info = $cnx->prop('info');
      my $status = $cnx->prop('status') || "enabled";
+     my $psk = $cnx->prop('presharedkey') || '';
      if ( $status eq "disabled" ) {
 	$OUT .= "\n# $username : $info DISABLED (PublicKey = $public ; AllowedIPs = $ip)\n";
 	next;
      }
 
+     # no PresharedKey line when unset: existing clients keep working
+     my $pskline = ( $psk ne '' ) ? "PresharedKey = $psk\n" : '';
      $OUT .= "
 [Peer]
 # $username : $info
 PublicKey = $public
-AllowedIPs = $ip\n";
+" . $pskline . "AllowedIPs = $ip\n";
 
 
   } 

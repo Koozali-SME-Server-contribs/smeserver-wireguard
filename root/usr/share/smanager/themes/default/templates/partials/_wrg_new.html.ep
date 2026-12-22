@@ -27,6 +27,8 @@
 	%=text_field 'Info' => size => '60', class => 'input'
 	<br></span></p>
 
+	%= include 'partials/_wrg_psk'
+
 	<div class='center'>
 	%= submit_button l('ADD'), class => 'action'
 	</div>

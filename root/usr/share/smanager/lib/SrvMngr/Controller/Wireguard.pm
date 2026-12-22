@@ -20,6 +20,8 @@ use SrvMngr::I18N;
 use SrvMngr qw( theme_list init_session is_normal_password );
 use esmith::ConfigDB::UTF8;
 use Net::IP;
+use IPC::Open2;
+use MIME::Base64;
 my $adb;
 my $cdb;
 my $wdb;
@@ -83,6 +85,7 @@ sub do_display {
             $wrg_datas{'account'}    = $rec->prop('user')       || '';
             $wrg_datas{'status'}     = $rec->prop('status')     || '';
             $wrg_datas{'dns'}        = $rec->prop('dns')        || '';
+            $wrg_datas{'psk'}        = $rec->prop('presharedkey') || '';
         } ## end if ($rec)
     } ## end if ($trt eq 'MOD')
 
@@ -99,11 +102,14 @@ sub do_display {
 
     if ($trt eq 'UPD') {
         my $wg = $cdb->get('wg-quick@wg0');
-        $wrg_datas{'ip'}      = $wg->prop('ip');
-        $wrg_datas{'mask'}    = $wg->prop('mask');
-        $wrg_datas{'private'} = $wg->prop('private');
-        $wrg_datas{'public'}  = $wg->prop('public');
-        $wrg_datas{'status'}  = $wg->prop('status');
+        $wrg_datas{'ip'}       = $wg->prop('ip');
+        $wrg_datas{'mask'}     = $wg->prop('mask');
+        $wrg_datas{'private'}  = $wg->prop('private');
+        $wrg_datas{'public'}   = $wg->prop('public');
+        $wrg_datas{'status'}   = $wg->prop('status');
+        $wrg_datas{'endpoint'} = $wg->prop('Endpoint') || '';
+        $wrg_datas{'dns'}      = $wg->prop('DNS')      || '';
+        $wrg_datas{'dnsmode'}  = $wg->prop('DNSMode')  || 'allowedips';
     } ## end if ($trt eq 'UPD')
 
     if ($trt eq 'LST') {
@@ -234,6 +240,8 @@ sub performModifyClient {
     my $info       = $c->param('Info');
     my $status     = $c->param('Status')     || 'disabled';
     my $allowedips = $c->param('Allowedips') || '';
+    my $dns        = $c->param('DNS')        || '';
+    my $psk        = $c->param('PresharedKey') || '';
 
     #todo validate fields
     # Untaint info and account before use in system()
@@ -243,13 +251,25 @@ sub performModifyClient {
     $info =~ s/^ +| +$//g;
     ($account) = $account =~ /([A-Za-z0-9_-]+)/;
     return $c->l('wrg_ERROR_FIELD_CONTENT') unless ($account and $info);
+
+    if ( $c->param('PskGenerate') ) {
+        $psk = `/usr/bin/wg genpsk`;
+        chomp $psk;
+    }
+    return $c->l('wrg_ERROR_PSK_INVALID')
+        if $psk ne '' && $psk !~ m{^[A-Za-z0-9+/]{43}=$};
+    return $c->l('wrg_ERROR_DNS_INVALID')
+        if $dns ne '' && $dns !~ /^(\d{1,3}\.){3}\d{1,3}$/;
+
     my %props = (
-        'user'       => $account,
-        'private'    => $private,
-        'public'     => $public,
-        'info'       => $info,
-        'status'     => $status,
-        'allowedips' => $allowedips
+        'user'         => $account,
+        'private'      => $private,
+        'public'       => $public,
+        'info'         => $info,
+        'status'       => $status,
+        'allowedips'   => $allowedips,
+        'dns'          => $dns,
+        'presharedkey' => $psk
     );
     $wdb->get($wgacc)->merge_props(%props)
         or $msg = "Error occurred while modifying pseudonym in database.";
@@ -264,9 +284,9 @@ sub performModifyClient {
 # action for 'NEW'
 sub performCreateClient {
     my $c        = shift;
-    my $type     = shift;
     my $username = $c->param('Account');
     my $info     = $c->param('Info');
+    my $psk      = $c->param('PresharedKey') || '';
 
     # Untaint info and account before use in system()
     ($info) = $info =~ /([A-Za-z0-9_\-. ]+)/;
@@ -276,14 +296,39 @@ sub performCreateClient {
     ($username) = $username =~ /([A-Za-z0-9_-]+)/;
     return $c->l('wrg_ERROR_FIELD_CONTENT') unless ($username and $info);
 
+    if ( $c->param('PskGenerate') ) {
+        $psk = `/usr/bin/wg genpsk`;
+        chomp $psk;
+    }
+    return $c->l('wrg_ERROR_PSK_INVALID')
+        if $psk ne '' && $psk !~ m{^[A-Za-z0-9+/]{43}=$};
+
     #get username
     my $user = $adb->get($username)                                                or return "$username does not exist";
     return $c->l('wrg_ERROR_WRONG_ACCT_TYPE') unless $user->prop("type") eq "user" or $user->key eq "admin";
     $username = $user->key;
 
+    # remember existing records to spot the one created by the event
+    $wdb = esmith::ConfigDB::UTF8->open('wireguard') || esmith::ConfigDB::UTF8->create('wireguard');
+    my %before = map { $_->key => 1 } $wdb->get_all_by_prop( type => 'wg0' );
+
     # execute the event wireguard-user-create username info
     unless (system("/sbin/e-smith/signal-event", "wireguard-user-create", "$username", "$info") == 0) {
-        return $c->error('wrg_ERROR_OCCURED');
+        return $c->l('wrg_ERROR_OCCURED');
+    }
+
+    if ( $psk ne '' ) {
+
+        # the event wrote to the db on disk: reopen it before reading
+        $wdb = esmith::ConfigDB::UTF8->open('wireguard');
+        my ($rec) = grep { !$before{ $_->key } } $wdb->get_all_by_prop( user => $username );
+        if ($rec) {
+            $rec->set_prop( presharedkey => $psk );
+
+            # expand templates and restart wg-quick with the preshared key
+            system("/sbin/e-smith/signal-event", "wireguard-user-modify") == 0
+                or return $c->l('wrg_ERROR_OCCURED');
+        }
     }
     return 'OK';
 } ## end sub performCreateClient
@@ -292,11 +337,20 @@ sub performCreateClient {
 sub performUpdateConfig {
     my $c       = shift;
     my $msg     = "OK";
-    my $ip      = $c->param('Ip');
-    my $mask    = $c->param('Mask');
-    my $private = $c->param('Private');
-    my $public  = $c->param('Public');
-    my $status  = $c->param('Status');
+    my $ip       = $c->param('Ip');
+    my $mask     = $c->param('Mask');
+    my $private  = $c->param('Private');
+    my $public   = $c->param('Public');
+    my $status   = $c->param('Status');
+    my $endpoint = $c->param('Endpoint') || '';
+    my $dns      = $c->param('DNS')      || '';
+    my $dnsmode  = $c->param('DNSMode')  || 'allowedips';
+
+    return $c->l('wrg_ERROR_ENDPOINT_INVALID')
+        if $endpoint ne '' && $endpoint !~ /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
+    return $c->l('wrg_ERROR_DNS_INVALID')
+        if $dns ne '' && $dns !~ /^(\d{1,3}\.){3}\d{1,3}$/;
+    $dnsmode = 'allowedips' unless $dnsmode eq 'always';
 
     unless (defined $private) {
         $private = `/usr/bin/wg genkey`;
@@ -327,7 +381,10 @@ sub performUpdateConfig {
         'mask'    => $mask,
         'private' => $private,
         'public'  => $public,
-        'status'  => $status
+        'status'  => $status,
+        'Endpoint' => $endpoint,
+        'DNS'      => $dns,
+        'DNSMode'  => $dnsmode
     );
 
     # Test Ip is inside CIDR
@@ -404,40 +461,70 @@ sub get_conf_info {
     my $key        = $acc->key;
     my $info       = $acc->prop('info');
     my $private    = $acc->prop('private');
+    my $psk        = $acc->prop('presharedkey') || '';
     my $wg0        = $cdb->get('wg-quick@wg0');
     my $ServPublic = $wg0->prop('public');
     my $Port       = $wg0->prop('UDPPort');
     my $allowedips = $acc->prop('allowedips') || "0.0.0.0/0";
 
-    #here we guess wan IP
-    # are we server-gateway mode ? so external lan, should do
-    # else we should guess from an external service
-    my $ExternalIP = $cdb->get('ExternalInterface')->prop('IPAddress');
-    $ExternalIP = get_internet_ip_address() unless defined $ExternalIP;
+    # Endpoint: a manually configured IP or domain overrides the
+    # external interface address in the client configuration
+    my $Endpoint = $wg0->prop('Endpoint') || '';
+    if ( $Endpoint eq '' ) {
 
-    #DNS
-    my $IPAddress = $cdb->get('InternalInterface')->prop('IPAddress');
-    my $dns       = ($allowedips =~ /0.0.0.0\/0/) ? "DNS = $IPAddress" : "";
-    my $fulltext  = "#configuration for $key $info
-[Interface]
-PrivateKey = $private
-Address = $key
-$dns
+        #here we guess wan IP
+        # are we server-gateway mode ? so external lan, should do
+        # else we should guess from an external service
+        $Endpoint = $cdb->get('ExternalInterface')->prop('IPAddress');
+        $Endpoint = get_internet_ip_address() unless defined $Endpoint;
+    }
 
-[Peer]
-PublicKey = $ServPublic
-AllowedIPs = $allowedips
-Endpoint = $ExternalIP:$Port
-";
-    my @fulltext = split("\n", $fulltext);
+    #DNS: the per-client setup overrides the global one, which itself
+    # overrides the internal interface address. Push policy is global:
+    # only when AllowedIPs = 0.0.0.0/0 (default) or at all times.
+    my $dnsmode  = $wg0->prop('DNSMode') || 'allowedips';
+    my $push_dns = ( $dnsmode eq 'always' ) || ( $allowedips =~ m{0\.0\.0\.0/0} );
+    my $dns_server = $acc->prop('dns') || $wg0->prop('DNS') || '';
+    $dns_server = $cdb->get('InternalInterface')->prop('IPAddress') if $dns_server eq '';
+
+    my @fulltext = (
+        "#configuration for $key $info",
+        '[Interface]',
+        "PrivateKey = $private",
+        "Address = $key"
+    );
+    push @fulltext, "DNS = $dns_server" if $push_dns && $dns_server ne '';
+    push @fulltext,
+        '',
+        '[Peer]',
+        "PublicKey = $ServPublic",
+        "AllowedIPs = $allowedips",
+        "Endpoint = $Endpoint:$Port";
+    push @fulltext, "PresharedKey = $psk" if $psk ne '';
+    push @fulltext,'';
     return \@fulltext;
 } ## end sub get_conf_info
 
 # called from templates
 sub get_conf_qr {
     my ($c, $fulltext, $type) = @_;
-    my $qr = `echo "$fulltext" |qrencode -t PNG -o - |base64`;
-    return $qr;
+    return '' unless defined $fulltext && length $fulltext;
+
+    my ($qrfh, $in);
+    my $pid = eval {
+        open2( $qrfh, $in, '/usr/bin/qrencode', '-t', 'PNG', '-o', '-' );
+    };
+    return '' if $@ || !$pid;
+
+    print {$in} $fulltext;
+    close $in;
+
+    binmode $qrfh;
+    my $png = do { local $/; <$qrfh> };
+    close $qrfh;
+    waitpid( $pid, 0 );
+
+    return MIME::Base64::encode_base64( $png || '', '' );
 }
 
 sub get_internet_ip_address {

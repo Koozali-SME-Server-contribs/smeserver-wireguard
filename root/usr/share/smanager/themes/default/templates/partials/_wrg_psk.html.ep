@@ -1,0 +1,16 @@
+<p>
+  %= l 'wrg_DESC_PSK'
+</p>
+
+<p><span class=label>
+    %= l 'wrg_LABEL_PSK'
+  </span><span class=data>
+    % param 'PresharedKey' => $wrg_datas->{psk} if $wrg_datas->{psk} and !param 'PresharedKey';
+    %= text_field 'PresharedKey' => size => '45', class => 'input'
+    <br></span></p>
+
+% my $psk_checked = param('PskGenerate') ? ' checked' : '';
+<p><span class=data>
+    <input type='checkbox' name='PskGenerate' value='1'<%= $psk_checked %>>
+    <%= l 'wrg_GENERATE_PSK' %>
+    <br></span></p>
