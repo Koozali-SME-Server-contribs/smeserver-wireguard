@@ -57,8 +57,9 @@ cat %{name}-%{version}-filelist
 
 
 %changelog
-* Tue Dec 22 2026 Vibe Agent <vibe@mistral.ai> 1.0-33.sme
+* Tue Dec 22 2026 Jean-Philippe Pialasse <jpp@koozali.org> 1.0-33.sme
 - Add default AllowedIPs multi-selection in the general configuration, used when a client AllowedIPs is blank [SME: 11727]
+  help of vibe mistral, but need a lot of fixes... 
 - Add Wireguardvpn user panel to display the current user client configurations and QR codes [SME: 11726]
 - review and improve network db handling [SME: 11729]
 
