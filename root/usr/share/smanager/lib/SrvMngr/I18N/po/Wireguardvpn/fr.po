@@ -1,0 +1,43 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: smeserver-wireguard\\n"
+"Language: fr\\n"
+"MIME-Version: 1.0\\n"
+"Content-Type: text/plain; charset=UTF-8\\n"
+"Content-Transfer-Encoding: 8bit\\n"
+
+msgid "wgv_FORM_TITLE"
+msgstr "Profils VPN Wireguard"
+
+msgid "wgv_DESC_MAIN_PAGE"
+msgstr "Voici les configurations client Wireguard disponibles pour votre compte. Vous pouvez afficher chaque configuration ou scanner son code QR pour configurer votre appareil."
+
+msgid "wgv_NO_CONF"
+msgstr "Aucune configuration disponible pour votre compte"
+
+msgid "wgv_CONF_NAME"
+msgstr "IP dédiée"
+
+msgid "wgv_INFO"
+msgstr "Information"
+
+msgid "wgv_ALLOWEDIPS"
+msgstr "IPs autorisées"
+
+msgid "wgv_QRCODE"
+msgstr "Afficher la configuration"
+
+msgid "wgv_DESC_CONFIG_PAGE"
+msgstr "Configuration client Wireguard pour ce profil."
+
+msgid "wgv_DESC_DISPLAY_QR_PAGE"
+msgstr "Vous pouvez copier coller cette configuration sur votre ordinateur, ou scanner le code QR avec votre téléphone pour configurer votre client."
+
+msgid "wgv_ERROR_NOT_FOUND"
+msgstr "Configuration introuvable pour votre compte"
+
+msgid "Current User"
+msgstr "Utilisateur actuel"
+
+msgid "VPN Client Profiles (Wireguard)"
+msgstr "Profils client VPN (Wireguard)"

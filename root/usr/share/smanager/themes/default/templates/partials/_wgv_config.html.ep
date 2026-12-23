@@ -1,0 +1,33 @@
+<div id='wgv_config'>
+
+    <p>
+      %= l 'wgv_DESC_CONFIG_PAGE'
+    </p>
+
+    <p><span class=label>
+        %= l 'wgv_CONF_NAME'
+      </span><span class=data>
+        %= $wgv_datas->{key}
+      </span></p>
+
+    <p><span class=label>
+        %= l 'wgv_INFO'
+      </span><span class=data>
+        %= $wgv_datas->{info}
+      </span></p>
+
+    <br>
+    %= text_area Info => "$fulltext", cols => 70, rows => 10
+    <br>
+
+    %= image "data:image/png;base64,$qr"
+
+    <br>
+    %= l 'wgv_DESC_DISPLAY_QR_PAGE'
+
+    <hr class='sectionbar'/>
+    %= form_for '/smanager/wireguardvpn' => (method => 'GET') => begin
+      %= submit_button l('BACK'), class => 'action'
+    % end
+
+</div>

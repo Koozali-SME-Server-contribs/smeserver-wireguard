@@ -19,6 +19,7 @@ use Locale::gettext;
 use SrvMngr::I18N;
 use SrvMngr qw( theme_list init_session is_normal_password );
 use esmith::ConfigDB::UTF8;
+use esmith::NetworksDB::UTF8;
 use Net::IP;
 use IPC::Open2;
 use MIME::Base64;
@@ -86,6 +87,8 @@ sub do_display {
             $wrg_datas{'status'}     = $rec->prop('status')     || '';
             $wrg_datas{'dns'}        = $rec->prop('dns')        || '';
             $wrg_datas{'psk'}        = $rec->prop('presharedkey') || '';
+            $wrg_datas{'defaultallowedips'} =
+                $cdb->get('wg-quick@wg0')->prop('AllowedIPs') || '0.0.0.0/0';
         } ## end if ($rec)
     } ## end if ($trt eq 'MOD')
 
@@ -96,20 +99,12 @@ sub do_display {
     }
 
     if ($trt eq 'NEW') {
-
-        # nothing for a new client
+        $wrg_datas{'PskGenerate'} = 1;
+        # nothing more for a new client
     }
 
     if ($trt eq 'UPD') {
-        my $wg = $cdb->get('wg-quick@wg0');
-        $wrg_datas{'ip'}       = $wg->prop('ip');
-        $wrg_datas{'mask'}     = $wg->prop('mask');
-        $wrg_datas{'private'}  = $wg->prop('private');
-        $wrg_datas{'public'}   = $wg->prop('public');
-        $wrg_datas{'status'}   = $wg->prop('status');
-        $wrg_datas{'endpoint'} = $wg->prop('Endpoint') || '';
-        $wrg_datas{'dns'}      = $wg->prop('DNS')      || '';
-        $wrg_datas{'dnsmode'}  = $wg->prop('DNSMode')  || 'allowedips';
+        update_form_datas( $c, \%wrg_datas );
     } ## end if ($trt eq 'UPD')
 
     if ($trt eq 'LST') {
@@ -134,6 +129,11 @@ sub do_action {
     $cdb = esmith::ConfigDB::UTF8->open()            || die "Couldn't open config DB\n";
     $wdb = esmith::ConfigDB::UTF8->open('wireguard') || esmith::ConfigDB::UTF8->create('wireguard');
     $ndb = esmith::NetworksDB->open_ro         || die "Error opening networks DB\n";
+
+    # keep the general configuration form complete on error re-render
+    if ($trt eq 'UPD') {
+        update_form_datas( $c, \%wrg_datas );
+    }
 
     if ($trt eq 'QRC') {
 
@@ -352,6 +352,31 @@ sub performUpdateConfig {
         if $dns ne '' && $dns !~ /^(\d{1,3}\.){3}\d{1,3}$/;
     $dnsmode = 'allowedips' unless $dnsmode eq 'always';
 
+    # default AllowedIPs: multi-selection stored as a comma separated list,
+    # an empty selection falls back to 0.0.0.0/0 when read
+    my @raw_allowed = @{ $c->every_param('DefaultAllowedips') };
+    my @defallowed;
+    my $has_all_traffic = 0;
+
+    for my $item (@raw_allowed) {
+        for my $a (split /,/, $item) {
+            $a =~ s/^\s+|\s+$//g;
+            next if $a eq '';
+
+            return $c->l('wrg_ERROR_ALLOWEDIPS_INVALID')
+                unless $a =~ m{^\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}$};
+
+            if ($a eq '0.0.0.0/0') {
+                $has_all_traffic = 1;
+                last;
+            }
+            push @defallowed, $a;
+        }
+        last if $has_all_traffic;
+    }
+
+    my $default_allowed = $has_all_traffic ? '' : join( ',', @defallowed );
+
     unless (defined $private) {
         $private = `/usr/bin/wg genkey`;
         ($private) = ($private =~ /(\w+)/);
@@ -375,6 +400,11 @@ sub performUpdateConfig {
         }
     } ## end if (scalar @num > 0)
 
+    # Test Ip is inside CIDR
+    if (!test_for_private_ip($ip, $mask)) {
+        $msg = "IP must be in private range";
+    }
+
     #todo validate fields
     my %props = (
         'ip'      => $ip,
@@ -384,17 +414,22 @@ sub performUpdateConfig {
         'status'  => $status,
         'Endpoint' => $endpoint,
         'DNS'      => $dns,
-        'DNSMode'  => $dnsmode
+        'DNSMode'  => $dnsmode,
     );
 
-    # Test Ip is inside CIDR
-    if (!test_for_private_ip($ip, $mask)) {
-        $msg = "IP must be in private range";
 
-        #$fm->error($msg);return;
+    my $wg_rec = $cdb->get('wg-quick@wg0');
+
+    $props{'DNS'}        = $dns             if $dns ne '';
+    $props{'AllowedIPs'} = $default_allowed if $default_allowed ne '';
+
+    if ($wg_rec->merge_props(%props)) {
+        $wg_rec->delete_prop('DNS')        if $dns eq '';
+        $wg_rec->delete_prop('AllowedIPs') if $default_allowed eq '';
     }
-    $cdb->get('wg-quick@wg0')->merge_props(%props)
-        or $msg = "Error occurred while modifying server details.";
+    else {
+        $msg = "Error occurred while modifying server details.";
+    }
 
     if ($msg eq "OK") {
 
@@ -458,6 +493,14 @@ sub get_conf_info {
 
     # return if current user is not admin or the user
     return undef unless $c->is_admin;
+
+    return build_client_config( $cdb, $acc );
+} ## end sub get_conf_info
+
+# Build the wg-quick client configuration of a wireguard db record.
+# Shared with the Wireguardvpn user panel.
+sub build_client_config {
+    my ($cdb, $acc) = @_;
     my $key        = $acc->key;
     my $info       = $acc->prop('info');
     my $private    = $acc->prop('private');
@@ -465,7 +508,8 @@ sub get_conf_info {
     my $wg0        = $cdb->get('wg-quick@wg0');
     my $ServPublic = $wg0->prop('public');
     my $Port       = $wg0->prop('UDPPort');
-    my $allowedips = $acc->prop('allowedips') || "0.0.0.0/0";
+    # a blank client setup uses the global default, itself 0.0.0.0/0 if unset
+    my $allowedips = $acc->prop('allowedips') || $wg0->prop('AllowedIPs') || '0.0.0.0/0';
 
     # Endpoint: a manually configured IP or domain overrides the
     # external interface address in the client configuration
@@ -503,7 +547,64 @@ sub get_conf_info {
     push @fulltext, "PresharedKey = $psk" if $psk ne '';
     push @fulltext,'';
     return \@fulltext;
-} ## end sub get_conf_info
+} ## end sub build_client_config
+
+# fill the general configuration form datas (UPD), shared by display and action
+sub update_form_datas {
+    my ($c, $d) = @_;
+    my $wg = $cdb->get('wg-quick@wg0');
+    $d->{'ip'}       = $wg->prop('ip');
+    $d->{'mask'}     = $wg->prop('mask');
+    $d->{'private'}  = $wg->prop('private');
+    $d->{'public'}   = $wg->prop('public');
+    $d->{'status'}   = $wg->prop('status');
+    $d->{'endpoint'} = $wg->prop('Endpoint') || '';
+    $d->{'dns'}      = $wg->prop('DNS')      || '';
+    $d->{'dnsmode'}  = $wg->prop('DNSMode')  || 'allowedips';
+    $d->{'defaultallowedips'} = $wg->prop('AllowedIPs') || '0.0.0.0/0';
+    $d->{'allowedips_options'} = allowedips_options($c);
+} ## end sub update_form_datas
+
+# options for the default AllowedIPs multi-select: all traffic + local networks
+sub allowedips_options {
+    my $c = shift;
+    my @options = ( [ '0.0.0.0/0', $c->l('wrg_ALLOWEDIPS_ALL') ] );
+    my $ndb = esmith::NetworksDB::UTF8->open_ro;
+    if ($ndb) {
+        for my $net ( $ndb->get_all_by_prop( type => 'network' ) ) {
+            my $mask = $net->prop('Mask') || '';
+            my $cidr = $net->key;
+            if ( $mask ne '' ) {
+                # Mask is stored as a dotted netmask: wireguard expects CIDR bits
+                my $ip = NetAddr::IP->new( $net->key, $mask );
+                $cidr = $ip->cidr if $ip;
+            }
+            push @options, [ $cidr, $cidr ];
+        }
+    }
+    return \@options;
+}
+
+sub __allowedips_options {
+    use NetAddr::IP;
+    my $c = shift;
+    my @options = [ '0.0.0.0/0', $c->l('wrg_ALLOWEDIPS_ALL') ];
+    my $ndb = esmith::NetworksDB::UTF8->open_ro;
+    if ($ndb) {
+        for my $net ( $ndb->get_all_by_prop( type => 'network' ) ) {
+            my $mask = $net->prop('Mask') || '';
+            my $cidr = $net->key;
+            if ( $mask ne '' ) {
+
+                # Mask is stored as a dotted netmask: wireguard expects CIDR bits
+                my $ip = NetAddr::IP->new( $net->key . "/$mask" );
+                $cidr .= '/' . $ip->prefix if $ip;
+            }
+            push @options, [ $cidr, $cidr ];
+        }
+    }
+    return \@options;
+} ## end sub allowedips_options
 
 # called from templates
 sub get_conf_qr {

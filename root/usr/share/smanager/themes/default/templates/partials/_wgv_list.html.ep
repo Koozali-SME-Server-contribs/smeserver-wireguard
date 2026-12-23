@@ -1,0 +1,34 @@
+<div id='wgv_list'>
+
+  <p><%= l 'wgv_DESC_MAIN_PAGE' %></p>
+
+  % if ( scalar @$configs == 0 ) {
+    <p><%= l 'wgv_NO_CONF' %></p>
+  % } else {
+  <br />
+  <table class="sme-border"><tbody>
+      <tr>
+        <th class='sme-border'>
+          %= l 'wgv_CONF_NAME'
+        </th><th class='sme-border'>
+          %= l 'wgv_INFO'
+        </th><th class='sme-border'>
+          %= l 'wgv_ALLOWEDIPS'
+        </th><th class='sme-border'>
+          %= l 'ACTION'
+        </th>
+      </tr>
+      % foreach my $conf (@$configs) {
+        % my $allowed = $conf->prop('allowedips') || $default_allowedips;
+        <tr>
+          %= t td => (class => 'sme-border') => $conf->key
+          %= t td => (class => 'sme-border') => $conf->prop('info') || ''
+          %= t td => (class => 'sme-border') => $allowed
+          <td class='sme-border'><a href='/smanager/wireguardvpn/config?CsrfDef=TOKEN&key=<%= $conf->key %>'><%= l 'wgv_QRCODE' %></a></td>
+        </tr>
+      % }
+    </tbody>
+  </table>
+  % }
+  <hr class='sectionbar'/>
+</div>

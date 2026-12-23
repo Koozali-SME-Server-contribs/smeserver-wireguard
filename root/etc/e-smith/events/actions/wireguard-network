@@ -1,80 +1,79 @@
-#!/usr/bin/perl -w
-
-package esmith;
-
+#!/usr/bin/perl
 use strict;
-use Errno;
+use warnings;
+
 use esmith::ConfigDB;
-use esmith::AccountsDB;
-use NetAddr::IP;
-use Net::Netmask;
 use NetAddr::IP;
 
-my $conf = esmith::ConfigDB->open;
-my $netdb = esmith::ConfigDB->open('networks');
-my $accounts = esmith::AccountsDB->open;
-esmith::ConfigDB->create('/home/e-smith/db/wireguard') unless (-f '/home/e-smith/db/wireguard');
-my $wg = esmith::ConfigDB->open('/home/e-smith/db/wireguard')  or die 'wireguard db missing';
-my $wg0 = $conf->get('wg-quick@wg0');
-my $wgip = $wg0->prop('ip') or die 'wireguard IP not configured';
-my $wgmask = $wg0->prop('mask') or die 'wireguard network mask not configured';
-#wg-quick@wg0=service
-#    ip=172.16.0.1
-#    mask=22
-my $block = Net::Netmask->new("$wgip/$wgmask", shortnet => 1);
-my $ip = $block->base;
-my $mask = $block->mask;
+my $conf  = esmith::ConfigDB->open or die "Could not open configuration db\n";
+my $netdb = esmith::ConfigDB->open('networks') or die "Could not open networks db\n";
 
-#count clients
-my @client = $wg->get_all_by_prop(type=>"wg0");
-my $clients = scalar @client;
+my $wg0    = $conf->get('wg-quick@wg0') or die "wg-quick\@wg0 service missing\n";
+my $wgip   = $wg0->prop('ip')           or die "WireGuard IP not configured\n";
+my $wgmask = $wg0->prop('mask')         or die "WireGuard network mask not configured\n";
 
-#check is_rfc1918
-#if yes proceed
-my $skipme = 0;
-my $rfc=NetAddr::IP->new($wgip,$wgmask);
-unless ( $rfc->is_rfc1918()  ) {
-	if ($clients == 0 ) {
-		#if not and no clients make it compliant 172.16.0.1/22 as default
-		my $minimum=16;
-		my $maximum=32;
-		my $x = $minimum + int(rand($maximum - $minimum));
-		warn("$wgip/$wgmask is not considered as a LAN addressing, set default to 172.$x.0.1/22");
-		$wgip="172.$x.0.1";$wgmask="22";
-		$wg0->set_prop('ip',$wgip); $wg0->set_prop('mask',$wgmask);
-		$block = Net::Netmask->new("$wgip/$wgmask", shortnet => 1);
-		$ip = $block->base;
-		$mask = $block->mask;
-	}
-	else {
-		#if not and clients configured, disable service delete network
-		warn("$wgip/$wgmask is not considered as a LAN addressing, adding this network to SME trusted network could allow email relaying. Disabling service.");
-		warn("Please remove configured client and start your configuration from scratch");
-		$wg0->set_prop('status','disabled');
-		$skipme=1; $ip="nop";
-	}
+# Helper to delete all networks linked to wg0 (except a valid one to keep)
+sub cleanup_wg_networks {
+    my ($keep_ip, $keep_mask) = @_;
+    for my $net ($netdb->get_all_by_prop(Wireguard => 'wg0')) {
+        next if defined $keep_ip
+             && $net->key eq $keep_ip
+             && ($net->prop('Mask') // '') eq $keep_mask;
+
+        my $old_ip = $net->key;
+        warn "Deleting obsolete WireGuard network: $old_ip\n";
+        $net->delete();
+        system('/sbin/e-smith/signal-event', 'network-delete', $old_ip);
+    }
 }
 
-#if yes proceed
-#if not and no clients make it compliant 172.16.0.1/22 as default
-#if not and clients configured, disable service delete network
+# 1. Strict IPv4 syntax validation (prevents DNS lookups or integer IP parsing by NetAddr::IP)
+# Accepts CIDR bitmask (e.g., 22) or dotted-decimal netmask (e.g., 255.255.252.0)
+my $rfc;
+if ($wgip =~ /^\d{1,3}(?:\.\d{1,3}){3}$/ && $wgmask =~ /^(?:\d{1,2}|\d{1,3}(?:\.\d{1,3}){3})$/) {
+    $rfc = NetAddr::IP->new($wgip, $wgmask);
+}
 
-#First delete any already there.
-my @wg = $netdb->get_all_by_prop(Wireguard=>"wg0");
-foreach my $netwg (@wg) {
-	next if ($netwg->key eq $ip and $netwg->prop('Mask') eq $mask);
-	print "delete " . $netwg->key;
-	$netwg->delete();
+# Reject invalid IP/mask or non-RFC1918 networks
+unless ($rfc && $rfc->version() == 4 && $rfc->is_rfc1918()) {
+    warn "$wgip/$wgmask is not a valid RFC1918 LAN address. Adding it to SME trusted networks could allow open mail relay. Disabling service.\n";
+    $wg0->set_prop('status', 'disabled');
+    cleanup_wg_networks();
+    exit 1;
 }
-# and then create one from the wireguard server ip
-my $iswg=$netdb->get($ip);
-unless ($iswg or $skipme == 1) {
-  $netdb->new_record("$ip",{	type => "network", 
-				Mask => "$mask",
-				Wireguard => "wg0",
-			});
-  system("/sbin/e-smith/signal-event network-create $ip");
-  print "creating $ip network with $mask for $wgip/$wgmask";
-  exit;
+
+# Normalize mask in wg-quick@wg0 to CIDR bitmask (e.g., 22) if it was entered as dotted-decimal
+my $cidr = $rfc->masklen();
+if ($wgmask ne $cidr) {
+    $wg0->set_prop('mask', $cidr);
 }
+
+# SME 'networks' db expects network base address and dotted-decimal netmask (e.g., 255.255.252.0)
+my $ip   = $rfc->network()->addr();
+my $mask = $rfc->mask();
+
+# 2. Remove any other network associated with wg0 that does not match the current network
+cleanup_wg_networks($ip, $mask);
+
+# 3. Create or update the single expected network in the networks db
+my $existing = $netdb->get($ip);
+
+if (!$existing) {
+    $netdb->new_record($ip, {
+        type      => 'network',
+        Mask      => $mask,
+        Wireguard => 'wg0',
+    });
+    warn "Creating $ip network ($mask) for $wgip/$cidr\n";
+    system('/sbin/e-smith/signal-event', 'network-create', $ip);
+}
+elsif (($existing->prop('Wireguard') // '') ne 'wg0' || ($existing->prop('Mask') // '') ne $mask) {
+    # Handle case where network entry already exists without Wireguard=wg0 or with a wrong mask
+    $existing->set_prop('Mask', $mask);
+    $existing->set_prop('Wireguard', 'wg0');
+    warn "Updating existing $ip network ($mask) for Wireguard wg0\n";
+    system('/sbin/e-smith/signal-event', 'network-create', $ip);
+}
+
+exit 0;
 

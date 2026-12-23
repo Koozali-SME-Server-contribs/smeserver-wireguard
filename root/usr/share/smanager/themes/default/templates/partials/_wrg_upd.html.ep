@@ -61,6 +61,26 @@
 	<br></span></p>
 
 	<p>
+	%=l 'wrg_DESC_DEFAULT_ALLOWEDIPS'
+	</p>
+
+    <p><span class="label">
+    %= l 'wrg_LABEL_DEFAULT_ALLOWEDIPS'
+    </span><span class="data">
+    % my @sel = @{ $c->every_param('DefaultAllowedips') };
+    % if (!@sel && defined $wrg_datas->{defaultallowedips}) {
+    %     @sel = grep { length } map { s/^\s+|\s+$//gr } split(/,/, $wrg_datas->{defaultallowedips});
+    % }
+    % @sel = ('0.0.0.0/0') unless @sel;
+    % my %sel = map { $_ => 1 } @sel;
+    <select name="DefaultAllowedips" multiple="multiple" size="6" class="input">
+    % foreach my $opt (@{$wrg_datas->{allowedips_options} || []}) {
+        <option value="<%= $opt->[0] %>"<%= $sel{ $opt->[0] } ? ' selected="selected"' : '' %>><%= $opt->[1] %></option>
+    % }
+    </select>
+    <br></span></p>
+
+	<p>
 	%=l 'wrg_DESC_ENDPOINT_CUSTOM'
 	</p>
 

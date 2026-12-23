@@ -1,4 +1,4 @@
-%define release 32
+%define release 33
 %define version 1.0
 %define debug_package %{nil}
 
@@ -57,6 +57,11 @@ cat %{name}-%{version}-filelist
 
 
 %changelog
+* Tue Dec 22 2026 Vibe Agent <vibe@mistral.ai> 1.0-33.sme
+- Add default AllowedIPs multi-selection in the general configuration, used when a client AllowedIPs is blank [SME: 11727]
+- Add Wireguardvpn user panel to display the current user client configurations and QR codes [SME: 11726]
+- review and improve network db handling [SME: 11729]
+
 * Tue Dec 22 2026 Jean-Philippe Pialasse <jpp@koozali.org> 1.0-32.sme
 - Add optional preshared key per client, with auto-generation, server template and QR configuration support [SME: 13884]
 - Add optional public endpoint (IP or domain) replacing external interface address in client configurations [SME: 11767]

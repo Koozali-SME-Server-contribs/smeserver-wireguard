@@ -1,0 +1,21 @@
+% layout 'default', title => "Sme server 2 - wireguard vpn";
+
+% content_for 'module' => begin
+<div id='module' class='module wireguardvpn-panel'>
+
+    % if ( stash 'error' ) {
+    	<br><div class=sme-error>
+    	%= $c->render_to_string(inline => stash 'error')
+	</div>
+    %}
+
+    <h1><%= $title %></h1>
+
+    % if ($wgv_datas->{trt} eq 'QRC') {
+	%= include 'partials/_wgv_config'
+    %} else {
+	%= include 'partials/_wgv_list'
+    %}
+
+</div>
+%end

@@ -27,7 +27,16 @@
 	%=text_field 'Info' => size => '60', class => 'input'
 	<br></span></p>
 
-	%= include 'partials/_wrg_psk'
+    <p>
+      %= l 'wrg_DESC_PSK'
+    </p>
+
+    % my $psk_checked = $wrg_datas->{'PskGenerate'} ? ' checked' : '';
+    <p><span class=data>
+    <input type='checkbox' name='PskGenerate' value='1'<%= $psk_checked %>>
+    <%= l 'wrg_GENERATE_PSK' %>
+    <br></span></p>
+
 
 	<div class='center'>
 	%= submit_button l('ADD'), class => 'action'
